@@ -34,6 +34,47 @@ p { margin: 0; }
 [data-test-selector="user-notice-line"] { padding: 4px 12px; flex: 1; }
 .announcement-line { border: 2px solid #9146ff; margin: 4px 0; padding: 4px 8px; }
 </style>
+<!-- Sections 1 to 3 of ../starter.css (transparent page, Twitch chrome hidden), copied here because a page opened from
+     file:// cannot read a neighbouring file. Off by default: ?clean or the host page turns it on, to preview the chat the
+     way OBS shows it once a theme built from the starter is in place. Copy the starter again if it changes. -->
+<style id="clean" media="not all">
+html, body, #root, .stream-chat, .chat-room, .chat-room__content, .chat-list--default, .chat-list--other,
+.scrollable-area, .simplebar-scroll-content, .chat-scrollable-area__message-container {
+  background: transparent !important;
+}
+.tw-root--theme-dark, .tw-root--theme-light {
+  --color-background-base: transparent !important;
+  --color-background-body: transparent !important;
+  --color-background-alt: transparent !important;
+  --color-background-alt-2: transparent !important;
+}
+html, body {
+  overflow: hidden !important;
+}
+::-webkit-scrollbar {
+  display: none !important;
+}
+.stream-chat-header,
+.chat-input, .chat-input-tray__open, .chat-room__notifications, .chat-room__viewer-card,
+.community-highlight-stack__card, .community-highlight-stack__backlog-card, .community-highlight,
+[class*="community-highlight-stack"], [class*="pinned-chat"], [class*="bitsLeaderboard"],
+.channel-leaderboard, .community-points-summary, .chat-paused-footer,
+[data-a-target="chat-welcome-message"], .chat-line__status {
+  display: none !important;
+}
+.stream-chat > :not(.chat-room),
+.chat-room > :not(.chat-room__content),
+.chat-room__content > :not(.chat-list--default):not(.chat-list--other),
+:is(.chat-list--default, .chat-list--other) > :not(:has(.chat-scrollable-area__message-container)) {
+  display: none !important;
+}
+.chat-line__icons, .chat-line__timestamp, .chat-line__message-highlight {
+  display: none !important;
+}
+.chat-line__message, .chat-line__message * {
+  cursor: default !important;
+}
+</style>
 <style id="theme"></style>
 <style>
 #panel { position: fixed; top: 8px; right: 8px; width: 250px; padding: 10px; background: #18181b; color: #ddd; font: 12px/1.5 system-ui;
@@ -152,6 +193,7 @@ const T = window.T = {
   all() { T.kinds.forEach((k) => T.send(k)); },
   clear() { list.innerHTML = ''; },
   css(text) { $('theme').textContent = text; },
+  clean(on) { $('clean').media = on ? 'all' : 'not all'; },
 };
 T.kinds.forEach((k) => { const b = document.createElement('button'); b.textContent = k; b.onclick = () => T.send(k); $('buttons').appendChild(b); });
 $('file').onchange = async (e) => T.css(await e.target.files[0].text());
@@ -163,10 +205,12 @@ addEventListener('message', (e) => {
   if (m.cmd === 'send') T.send(m.kind, m.opts || {});
   else if (m.cmd === 'clear') T.clear();
   else if (m.cmd === 'css') T.css(m.css || '');
+  else if (m.cmd === 'clean') T.clean(m.on);
 });
 if (parent !== window) parent.postMessage({ tester: 'ready', kinds: T.kinds }, '*');
 const q = new URLSearchParams(location.search);
 if (q.has('obs')) document.body.classList.add('obs');
+if (q.has('clean')) T.clean(true);
 if (q.get('css')) fetch(q.get('css')).then((r) => r.text()).then(T.css).then(() => q.has('all') && T.all());
 else if (q.has('all')) T.all();
 </script>
