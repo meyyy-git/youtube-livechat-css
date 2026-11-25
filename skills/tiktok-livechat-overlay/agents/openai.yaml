@@ -1,0 +1,4 @@
+interface:
+  display_name: "TikTok Live Chat Overlay"
+  short_description: "Build an OBS chat overlay for TikTok LIVE"
+  default_prompt: "Use $tiktok-livechat-overlay to build a chat overlay for my TikTok LIVE in OBS."

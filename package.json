@@ -1,14 +1,14 @@
 {
   "name": "youtube-livechat-css-skill",
-  "version": "0.5.1",
-  "description": "Install the youtube-livechat-css skill across coding agents.",
+  "version": "0.6.0",
+  "description": "Install live chat overlay skills (YouTube, Twitch, TikTok, multi-platform) across coding agents.",
   "type": "module",
   "bin": {
     "youtube-livechat-css-skill": "bin/install.js"
   },
   "files": [
     "bin",
-    "skill"
+    "skills"
   ],
   "scripts": {
     "test": "node test-install.js"

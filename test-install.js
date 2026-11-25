@@ -26,10 +26,16 @@ try {
 
   const first = run("--all");
   assert.equal(first.status, 0, first.stderr);
+  const skillNames = ["youtube-livechat-css", "twitch-livechat-css", "tiktok-livechat-overlay", "multi-livechat-overlay"];
   for (const parts of skillPaths) {
-    const skillFile = join(temp, ...parts, "youtube-livechat-css", "SKILL.md");
-    assert.match(readFileSync(skillFile, "utf8"), /^---\r?\nname: youtube-livechat-css/m);
+    for (const name of skillNames) {
+      const skillFile = join(temp, ...parts, name, "SKILL.md");
+      assert.ok(readFileSync(skillFile, "utf8").replace(/\r/g, "").startsWith(`---\nname: ${name}\n`), skillFile);
+    }
   }
+  // The TikTok skill has no assets of its own: it works from its sibling's overlay.
+  assert.match(readFileSync(join(temp, ".claude", "skills", "multi-livechat-overlay", "assets", "overlay.html"), "utf8"), /function safeHtml/);
+  assert.match(readFileSync(join(temp, ".claude", "skills", "twitch-livechat-css", "assets", "starter.css"), "utf8"), /chat-line__message/);
   const elementGuide = readFileSync(join(temp, ".agents", "skills", "youtube-livechat-css", "references", "youtube-live-chat-elements.md"), "utf8");
   assert.match(elementGuide, /ytd-sponsorships-live-chat-gift-purchase-announcement-renderer/);
   assert.doesNotMatch(elementGuide, /`yt-live-chat-sponsorships-gift-purchase-announcement-renderer`/);

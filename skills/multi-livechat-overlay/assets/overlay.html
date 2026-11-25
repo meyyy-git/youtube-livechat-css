@@ -1,0 +1,236 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Live chat overlay</title>
+<!--
+  One chat overlay for every platform Social Stream Ninja (SSN) captures: YouTube, Twitch, TikTok, Kick and others.
+  SSN reads the chats; this page only draws them. Add it to OBS as a Browser Source.
+
+  Settings: edit CONFIG below, or pass them in the URL (?session=abc123&only=tiktok). The URL wins.
+  Preview without SSN: open the file with ?demo (press H to hide the panel).
+
+  The theme is the <style id="theme"> block. The element structure it styles is fixed and documented in SKILL.md:
+  change the CSS, not the script, unless the design needs an element that is not there.
+-->
+<style id="theme">
+:root {
+  --font: 600 18px/1.35 "Segoe UI", system-ui, sans-serif;
+  --gap: 10px;
+  --bubble: rgba(20, 20, 28, 0.82);
+  --ink: #fff;
+  --name: #ffd76a;
+  --accent: #ff5c8a;
+  --max-lines: 4;
+}
+html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+#chat { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; gap: var(--gap);
+  padding: 12px; box-sizing: border-box; font: var(--font); color: var(--ink); }
+
+.msg { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 8px; align-items: start; max-width: 100%;
+  animation: msg-in 400ms cubic-bezier(0.22, 0.61, 0.36, 1) both; }
+.msg-avatar { grid-row: span 2; width: 36px; height: 36px; border-radius: 50%; object-fit: cover; }
+.msg-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.msg-platform { width: 16px; height: 16px; border-radius: 4px; flex: none; background: var(--platform, #888); }
+.msg-name { color: var(--name); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.msg-badges { display: flex; gap: 3px; flex: none; }
+.msg-badges img { height: 16px; width: auto; }
+.msg-sub { font-size: 0.75em; opacity: 0.8; }
+.msg-body { grid-column: 2; justify-self: start; padding: 6px 12px; border-radius: 12px; background: var(--bubble);
+  overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--max-lines); overflow: hidden; }
+.msg-body img { height: 1.4em; width: auto; vertical-align: middle; }
+.msg-amount { grid-column: 2; justify-self: start; padding: 2px 10px; border-radius: 99px; background: var(--accent); font-size: 0.85em; }
+.msg-image { grid-column: 2; max-width: 160px; max-height: 120px; border-radius: 8px; }
+.msg:not(:has(.msg-avatar)) { grid-template-columns: minmax(0, 1fr); }
+.msg:not(:has(.msg-avatar)) > * { grid-column: 1; }
+
+.msg[data-platform="youtube"] { --platform: #ff0033; }
+.msg[data-platform="twitch"] { --platform: #9146ff; }
+.msg[data-platform="tiktok"] { --platform: linear-gradient(135deg, #25f4ee, #fe2c55); }
+.msg[data-platform="kick"] { --platform: #53fc18; }
+
+.msg[data-role~="member"] { --name: #7dffa8; }
+.msg[data-role~="vip"] { --name: #ff9de1; }
+.msg[data-role~="mod"] { --name: #7db8ff; }
+.msg[data-role~="host"] { --name: #fff; --bubble: var(--accent); }
+
+.msg[data-kind="donation"] .msg-body, .msg[data-kind="membership"] .msg-body { outline: 2px solid var(--accent); }
+.msg[data-kind="event"] { opacity: 0.85; font-size: 0.85em; }
+.msg[data-kind="event"] .msg-body { background: none; padding: 0; font-style: italic; }
+.msg.leaving { opacity: 0; translate: 0 -6px; transition: opacity 500ms ease, translate 500ms ease; }
+
+@keyframes msg-in { from { opacity: 0; transform: translateY(8px); } }
+@media (prefers-reduced-motion: reduce) { .msg { animation: none; } }
+</style>
+<style>
+#demo { position: fixed; top: 8px; right: 8px; width: 230px; padding: 10px; background: #18181b; color: #ddd; font: 12px/1.5 system-ui;
+  border: 1px solid #444; border-radius: 6px; z-index: 9; }
+#demo button { margin: 2px 1px; font-size: 11px; }
+#demo label { margin-right: 8px; white-space: nowrap; }
+#demo-url { display: block; margin-top: 6px; word-break: break-all; }
+#demo[hidden] { display: none; }
+</style>
+</head>
+<body>
+<div id="chat"></div>
+<div id="demo" hidden><b>Demo</b> (no SSN connection)<div id="demo-platforms"></div><div id="demo-buttons"></div><code id="demo-url"></code><p>Tick the platforms that are active. Press H to hide. <code>?demo=all</code> sends everything once.</p></div>
+<iframe id="ssn-bridge" style="display: none" allow="autoplay"></iframe>
+
+<script>
+const CONFIG = {
+  session: '',        // SSN session ID. Private: anyone who has it can read the chat feed.
+  password: '',       // SSN session password, if one is set
+  only: [],           // platforms to show, e.g. ['tiktok']; empty shows all
+  hideEvents: false,  // true hides follows, joins, likes and other non-chat events
+  maxMessages: 30,    // older messages are removed
+  lifetime: 0,        // seconds a message stays; 0 keeps it until pushed out
+};
+const q = new URLSearchParams(location.search);
+for (const k of ['session', 'password']) if (q.get(k)) CONFIG[k] = q.get(k);
+if (q.get('only')) CONFIG.only = q.get('only').split(',');
+if (q.has('hideevents')) CONFIG.hideEvents = true;
+if (q.get('max')) CONFIG.maxMessages = +q.get('max') || CONFIG.maxMessages;
+if (q.get('lifetime')) CONFIG.lifetime = +q.get('lifetime') || 0;
+
+const chat = document.getElementById('chat');
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+// Chat data comes from strangers. Images may only be http(s) or raster data URLs.
+const safeSrc = (u) => (typeof u === 'string' && /^(https?:\/\/|data:image\/(png|jpe?g|gif|webp);base64,)/i.test(u) ? u : '');
+
+// SSN sends chatmessage as HTML when textonly is false. Keep its text and its images (emotes) and nothing else:
+// no other tag, attribute, style or handler survives.
+function safeHtml(html) {
+  const out = document.createDocumentFragment();
+  const walk = (node) => {
+    for (const n of node.childNodes) {
+      if (n.nodeType === 3) out.append(n.textContent);
+      else if (n.nodeType === 1 && n.tagName === 'IMG') { const src = safeSrc(n.getAttribute('src')); if (src) { const i = el('img'); i.src = src; i.alt = n.getAttribute('alt') || ''; out.append(i); } }
+      else if (n.nodeType === 1 && !/^(SCRIPT|STYLE|IFRAME|OBJECT|EMBED|TEMPLATE)$/.test(n.tagName)) walk(n);
+    }
+  };
+  walk(new DOMParser().parseFromString(String(html), 'text/html').body);
+  return out;
+}
+
+function kindOf(d) {
+  if (d.hasDonation) return 'donation';
+  if (d.membership) return 'membership';
+  if (d.event) return 'event';
+  return 'chat';
+}
+
+function render(d) {
+  if (!d || typeof d !== 'object') return;
+  const platform = String(d.type || 'unknown').toLowerCase();
+  if (CONFIG.only.length && !CONFIG.only.includes(platform)) return;
+  const hasText = d.chatmessage != null && String(d.chatmessage).trim() !== '';
+  const image = safeSrc(d.contentimg);
+  // Counters and status snapshots (viewer_update and the like) carry no name or nothing to show.
+  if (!d.chatname || (!hasText && !image && !d.hasDonation)) return;
+  const kind = kindOf(d);
+  if (kind === 'event' && CONFIG.hideEvents) return;
+
+  const m = el('div', 'msg');
+  m.dataset.platform = platform;
+  m.dataset.kind = kind;
+  m.dataset.role = ['host', 'mod', 'vip', 'bot'].filter((r) => d[r]).concat(d.membership ? ['member'] : []).join(' ') || 'viewer';
+  if (d.event && typeof d.event === 'string') m.dataset.event = d.event;
+
+  const avatar = safeSrc(d.chatimg);
+  if (avatar) { const a = el('img', 'msg-avatar'); a.src = avatar; a.alt = ''; a.onerror = () => a.remove(); m.append(a); }
+  const head = el('div', 'msg-head');
+  head.append(el('span', 'msg-platform'), el('span', 'msg-name', d.chatname));
+  const badges = el('span', 'msg-badges');
+  for (const b of Array.isArray(d.chatbadges) ? d.chatbadges : []) {
+    const src = safeSrc(typeof b === 'string' ? b : b && b.type === 'img' ? b.src : '');
+    if (src) { const i = el('img'); i.src = src; i.alt = ''; badges.append(i); }
+  }
+  if (badges.children.length) head.append(badges);
+  if (d.subtitle) head.append(el('span', 'msg-sub', d.subtitle));
+  m.append(head);
+  if (d.hasDonation) m.append(el('div', 'msg-amount', d.hasDonation));
+  if (hasText) { const body = el('div', 'msg-body'); d.textonly ? (body.textContent = d.chatmessage) : body.append(safeHtml(d.chatmessage)); m.append(body); }
+  if (image) { const i = el('img', 'msg-image'); i.src = image; i.alt = ''; i.onerror = () => i.remove(); m.append(i); }
+
+  chat.append(m);
+  while (chat.children.length > CONFIG.maxMessages) chat.firstElementChild.remove();
+  if (CONFIG.lifetime) setTimeout(() => { m.classList.add('leaving'); setTimeout(() => m.remove(), 600); }, CONFIG.lifetime * 1000);
+  return m;
+}
+
+// The bridge SSN documents for custom overlays: a hidden VDO.Ninja iframe that posts each message to this page.
+const bridge = document.getElementById('ssn-bridge');
+if (CONFIG.session) {
+  const e = encodeURIComponent;
+  bridge.src = `https://vdo.socialstream.ninja/?ln&salt=vdo.ninja&password=${e(CONFIG.password || 'false')}&view=${e(CONFIG.session)}&label=dock&noaudio&novideo&cleanoutput&room=${e(CONFIG.session)}`;
+  addEventListener('message', (ev) => {
+    if (ev.source !== bridge.contentWindow || !ev.data) return;
+    const d = ev.data.dataReceived && ev.data.dataReceived.overlayNinja;
+    if (d) render(d);
+  });
+}
+
+const DEMO = {
+  'YouTube viewer': { type: 'youtube', chatname: 'Viewer', chatmessage: 'hello from YouTube', textonly: true },
+  'YouTube member': { type: 'youtube', chatname: 'Member', chatmessage: 'member here', textonly: true, membership: 'MEMBERSHIP', subtitle: '6 months' },
+  'YouTube Super Chat': { type: 'youtube', chatname: 'Supporter', chatmessage: 'take my money', textonly: true, hasDonation: '$5.00' },
+  'Twitch viewer': { type: 'twitch', chatname: 'Viewer', chatmessage: 'hello from Twitch', textonly: true },
+  'Twitch moderator': { type: 'twitch', chatname: 'Moderator', chatmessage: 'keep it friendly', textonly: true, mod: true },
+  'Twitch VIP': { type: 'twitch', chatname: 'VIP', chatmessage: 'GG', textonly: true, vip: true },
+  'Twitch bits': { type: 'twitch', chatname: 'Cheerer', chatmessage: 'cheer100 nice', textonly: true, hasDonation: '100 bits' },
+  'TikTok viewer': { type: 'tiktok', chatname: 'Viewer', chatmessage: 'hello from TikTok', textonly: true },
+  'TikTok gift': { type: 'tiktok', chatname: 'Gifter', chatmessage: 'sent Rose x5', textonly: true, hasDonation: '5 coins' },
+  'TikTok follow': { type: 'tiktok', chatname: 'NewFan', chatmessage: 'followed the host', textonly: true, event: 'follow' },
+  'Streamer': { type: 'youtube', chatname: 'Streamer', chatmessage: 'thank you all', textonly: true, host: true },
+  'Long message': { type: 'twitch', chatname: 'viewer_with_an_extremely_long_name_for_testing', chatmessage: 'this is a very long message to test wrapping and the line clamp: ' + 'ha'.repeat(140), textonly: true },
+  'HTML message': { type: 'twitch', chatname: 'Viewer', chatmessage: 'emote <img src="data:image/gif;base64,R0lGODlhAQABAIAAAP7//wAAACH5BAAAAAAALAAAAAABAAEAAAICRAEAOw==" alt="e"> and <b onclick="alert(1)">bold</b><script>document.title = "unsafe"<\/script>', textonly: false },
+  'Counter (ignored)': { type: 'tiktok', event: 'viewer_update', meta: 120 },
+};
+if (q.has('demo')) {
+  const panel = document.getElementById('demo');
+  panel.hidden = q.get('demo') === 'embed';
+  for (const [label, data] of Object.entries(DEMO)) { const b = el('button', '', label); b.dataset.platform = data.type; b.onclick = () => render(data); document.getElementById('demo-buttons').append(b); }
+  // Active platforms: the checkboxes drive CONFIG.only, the same setting the streamer passes as ?only= in OBS.
+  const platforms = [...new Set(Object.values(DEMO).map((d) => d.type))];
+  const boxes = platforms.map((name) => {
+    const box = el('input'); box.type = 'checkbox'; box.value = name; box.checked = !CONFIG.only.length || CONFIG.only.includes(name);
+    const label = el('label'); label.append(box, ' ' + name); document.getElementById('demo-platforms').append(label);
+    return box;
+  });
+  const applyPlatforms = () => {
+    const on = boxes.filter((b) => b.checked).map((b) => b.value);
+    // Nothing ticked shows nothing; everything ticked means no filter, so platforms outside the demo still pass.
+    CONFIG.only = on.length === boxes.length ? [] : on.length ? on : ['none'];
+    for (const b of document.querySelectorAll('#demo-buttons button')) b.hidden = !on.includes(b.dataset.platform);
+    for (const m of [...chat.children]) if (!on.includes(m.dataset.platform)) m.remove();
+    document.getElementById('demo-url').textContent = on.length === boxes.length ? 'OBS: no ?only= needed' : on.length ? 'OBS: ?only=' + on.join(',') : 'No platform active';
+  };
+  boxes.forEach((b) => (b.onchange = applyPlatforms));
+  applyPlatforms();
+  // A host page that embeds this file (?demo=embed hides the panel) drives the demo with window messages.
+  const theme = document.getElementById('theme'), ownTheme = theme.textContent;
+  addEventListener('message', (e) => {
+    const m = e.data;
+    if (e.source !== parent || !m || m.tester !== 'cmd') return;
+    if (m.cmd === 'send' && DEMO[m.kind]) { const o = m.opts || {}; render({ ...DEMO[m.kind], ...(o.name && { chatname: o.name }), ...(o.message && { chatmessage: o.message, textonly: true }) }); }
+    else if (m.cmd === 'clear') chat.replaceChildren();
+    else if (m.cmd === 'only') { boxes.forEach((b) => (b.checked = m.value.includes(b.value))); applyPlatforms(); }
+    else if (m.cmd === 'css') theme.textContent = m.css || ownTheme;
+  });
+  if (parent !== window) parent.postMessage({ tester: 'ready', kinds: Object.entries(DEMO).filter(([, d]) => d.chatname).map(([label, d]) => ({ label, platform: d.type, kind: kindOf(d) })) }, '*');
+  addEventListener('keydown', (e) => { if (e.key.toLowerCase() === 'h') panel.hidden = !panel.hidden; });
+  if (q.get('demo') === 'all') Object.values(DEMO).forEach(render);
+}
+window.overlay = { render, DEMO, CONFIG };
+
+// Self-check for the two things that must not break: untrusted HTML is stripped, non-chat payloads are dropped.
+if (q.has('selftest')) {
+  const box = el('div'); box.append(safeHtml('<img src="javascript:alert(1)"><a href="x" onclick="y()">t</a><script>z()<\/script><img src="https://a/b.png" onerror="q()">'));
+  console.assert(box.querySelectorAll('script, a, [onclick], [onerror]').length === 0 && box.querySelectorAll('img').length === 1 && box.textContent === 't', 'safeHtml lets something through');
+  console.assert(render({ type: 'tiktok', event: 'viewer_update', meta: 1 }) === undefined, 'counter payload was rendered');
+  console.assert(safeSrc('data:text/html;base64,AAAA') === '' && safeSrc('https://x/y.png') !== '', 'safeSrc is wrong');
+  document.title = 'selftest done';
+}
+</script>
+</body>
+</html>

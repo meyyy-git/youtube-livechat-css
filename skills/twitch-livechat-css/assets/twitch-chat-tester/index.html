@@ -1,0 +1,174 @@
+<!doctype html>
+<html class="tw-root--theme-dark">
+<head>
+<meta charset="utf-8">
+<title>Twitch chat tester</title>
+<style id="twitch-base">
+/* Twitch's own look, rebuilt from computed styles read on a live popout chat (2026-11). It is not Twitch's stylesheet:
+   shortcut: only the properties a theme usually fights are here, re-read them from a real popout when a theme
+   looks different in OBS. */
+html, body { margin: 0; height: 100%; }
+body { background: var(--color-background-base, #0e0e10); color: #efeff1;
+  font: 14px/22px Inter, "Noto Sans Arabic", Roobert, "Helvetica Neue", Helvetica, Arial, sans-serif; }
+#root, .stream-chat, .chat-room, .chat-room__content, .chat-list--default { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.stream-chat-header { padding: 14px; text-align: center; border-bottom: 1px solid #333; font-weight: 600; flex: none; }
+.chat-input { padding: 10px; border-top: 1px solid #333; flex: none; }
+.chat-list--default > div { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.scrollable-area { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
+.chat-scrollable-area__message-container { margin-top: auto; padding-bottom: 10px; }
+.chat-line__message { padding: 4px 16px; overflow-wrap: anywhere; }
+.chat-line__username-container { display: inline-block; }
+.chat-author__display-name { font-weight: 700; }
+img.chat-badge { width: 14px; height: 14px; margin: 0 3px 1.5px 0; vertical-align: middle; }
+button { all: unset; }
+.chat-line__username-container > span:first-child > div { display: inline-block; }
+p { margin: 0; }
+.chat-line__message--emote { width: 28px; height: 28px; vertical-align: middle; }
+.chat-line__message--emote-button, .chat-line__message--emote-button div { display: inline; }
+.mention-fragment { padding: 1px; }
+.chat-line__message-body--highlighted { background: #755ebc; padding: 2px 4px; }
+.chat-line__message-body--italicized { font-style: italic; }
+.chat-line__icons { display: none; }
+.notice-wrap { display: flex; margin: 4px 0; }
+.notice-wrap > div:first-child { width: 4px; flex: none; }
+[data-test-selector="user-notice-line"] { padding: 4px 12px; flex: 1; }
+.announcement-line { border: 2px solid #9146ff; margin: 4px 0; padding: 4px 8px; }
+</style>
+<style id="theme"></style>
+<style>
+#panel { position: fixed; top: 8px; right: 8px; width: 250px; padding: 10px; background: #18181b; color: #ddd; font: 12px/1.5 system-ui;
+  border: 1px solid #444; border-radius: 6px; z-index: 9; }
+#panel button { all: revert; margin: 2px 1px; font-size: 11px; }
+#panel input[type=text] { width: 100%; box-sizing: border-box; margin: 3px 0; }
+body.obs #panel { display: none; }
+#stage { height: 100%; }
+</style>
+</head>
+<body>
+<div id="stage"><div id="root"><div class="stream-chat">
+  <div class="stream-chat-header">Stream Chat</div>
+  <section class="chat-room"><div class="chat-room__content">
+    <div class="chat-list--default font-scale--default"><div><div class="scrollable-area">
+      <div class="chat-scrollable-area__message-container" role="log"></div>
+    </div></div></div>
+    <div class="chat-room__notifications"></div>
+    <div class="chat-input">Send a message</div>
+  </div></section>
+</div></div></div>
+
+<div id="panel">
+  <b>Twitch chat tester</b><br>
+  Theme CSS: <input type="file" id="file" accept=".css"><br>
+  <input type="text" id="name" placeholder="Name (empty = role name)">
+  <input type="text" id="msg" placeholder="Message (empty = sample)">
+  <div id="buttons"></div>
+  <button onclick="T.all()">Send all</button> <button onclick="T.clear()">Clear</button>
+  <button onclick="document.documentElement.style.background = document.documentElement.style.background ? '' : '#2b5a3c'">Backdrop</button>
+  <p>Press H to hide this panel. <code>?css=path/to/theme.css</code> loads a theme, <code>?obs</code> starts without the panel.</p>
+</div>
+
+<script>
+// Element structure copied from a live Twitch popout chat (2026-11). Generated class names (Layout-sc-…, glFavL) are
+// kept as they were seen so nobody is tempted to think a theme may rely on them: they change with every Twitch build.
+const L = 'Layout-sc-1xcs6mc-0', IL = 'InjectLayout-sc-1i43xsx-0';
+const $ = (id) => document.getElementById(id);
+const list = document.querySelector('.chat-scrollable-area__message-container');
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const dot = (c) => 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18"><rect width="18" height="18" rx="3" fill="${c}"/></svg>`);
+const BADGE = { 'Broadcaster': '#e91916', 'Moderator': '#00ad03', 'Lead Moderator': '#00ad03', 'VIP': '#e005b9', 'Verified': '#9146ff',
+  '6-Month Subscriber (6-Month Badge)': '#c8a030', 'Founder': '#c8a030', 'Prime': '#0af', 'cheer 100': '#9c3ee8' };
+const ROLES = {
+  viewer: { name: 'Viewer', badges: [], color: 'rgb(30, 144, 255)' },
+  subscriber: { name: 'Subscriber', badges: ['6-Month Subscriber (6-Month Badge)'], color: 'rgb(255, 203, 0)' },
+  vip: { name: 'VIP', badges: ['VIP'], color: 'rgb(255, 105, 180)' },
+  moderator: { name: 'Moderator', badges: ['Moderator'], color: 'rgb(0, 255, 127)' },
+  modSub: { name: 'Moderator + Subscriber', badges: ['Moderator', '6-Month Subscriber (6-Month Badge)'], color: 'rgb(0, 255, 127)' },
+  broadcaster: { name: 'Broadcaster', badges: ['Broadcaster'], color: 'rgb(255, 69, 0)' },
+  verified: { name: 'Verified', badges: ['Verified'], color: 'rgb(138, 43, 226)' },
+};
+const SAMPLE = ['hello chat', 'this is a very long message to test line wrapping: hahahahahahahahahahahahahahahahahahahahahahahahahahaha ok', 'GG', 'first time here, love the stream'];
+let n = 0;
+
+const badges = (bs) => bs.map((b) => `<div class="${IL} bvEAgn"><button data-a-target="chat-badge"><img alt="${esc(b)} badge" class="chat-badge" src="${dot(BADGE[b] || '#888')}"></button></div>`).join('');
+const emote = (name) => `<span class="chat-line__message--emote-button" data-test-selector="emote-button" data-a-target="emote-name"><div class="${L} iWtEWD"><div class="${IL} bohlnR"><button class="tw-interactable"><div class="${L} ggUGNq"><img alt="${name}" class="image--MU1mU chat-line__message--emote" src="${dot('#f5c518')}"></div></button></div></div></span>`;
+const text = (t) => `<span class="text-fragment" data-a-target="chat-message-text">${esc(t)}</span>`;
+
+function line(o) {
+  const r = ROLES[o.role] || ROLES.viewer;
+  const name = o.name || $('name').value || r.name;
+  let body = text(o.message || $('msg').value || SAMPLE[n++ % SAMPLE.length]);
+  if (o.emote) body += text(' ') + emote('Kappa');
+  if (o.mention) body = `<span class="mention-fragment" data-a-target="chat-message-mention">@Streamer</span>` + text(' ') + body;
+  if (o.link) body += text(' ') + `<a class="ScCoreLink-sc-16kq0mq-0 dKXvAZ link-fragment tw-link" href="#">https://example.com</a>`;
+  const reply = o.reply ? `<div class="${L} jGtuXC"><div class="tw-svg"></div><div class="${L} brOIRu"><p class="CoreText-sc-1txzju1-0 OLUUU">Replying to <span dir="auto">@Viewer</span>: <span dir="auto">hello chat</span></p></div></div>` : '';
+  const intl = o.intl ? `<span class="chat-author__intl-login" data-test-selector="message-username-canonical" style="color: ${r.color};"> (login_name)</span>` : '';
+  return `<div class="${o.inline ? 'chat-line--inline ' : ''}chat-line__message" role="group" data-a-target="chat-line-message"><div class="${L} glFavL">` +
+    `<div class="${L} jvJYGy chat-line__message-highlight"></div><div class="${L} glFavL chat-line__message-container"><div class="${L}">${reply}</div><div class="${L}">` +
+    `<div class="${L} kBZhWz chat-line__no-background"><div class="${L} iinBYO"><div class="${L} bDKKrF chat-line__username-container chat-line__username-container--hoverable">` +
+    `<span>${badges(r.badges)}</span><span class="chat-line__username" role="button"><span><span class="chat-author__display-name" data-a-target="chat-message-username" data-test-selector="message-username" style="color: ${r.color};">${esc(name)}</span>${intl}</span></span></div>` +
+    `<span aria-hidden="true">${o.action ? ' ' : ': '}</span><span class="${o.bodyClass || ''}" data-a-target="chat-line-message-body" dir="auto">${body}</span></div></div></div></div>` +
+    `<div class="${L} ijUWNg chat-line__icons"><div class="${L} EgIcq chat-line__reply-icon chat-line__icon"></div></div></div></div>`;
+}
+const chatter = (name) => `<span class="hkrNP"><span class="chatter-name chatter-name--no-outline"><span class="hwXaXN"><span class="ftmbSw">${esc(name)}</span></span></span></span>`;
+function notice(head, o = {}) {
+  const custom = o.message ? `<div data-a-target="chat-resubscription-message__custom-message" class="${L} gLYEfl">${line({ role: 'subscriber', name: o.name, message: o.message, inline: true })}</div>` : '';
+  return `<div class="${L} lcZKLB notice-wrap"><div class="${L} figxhx" style="background: var(--color-border-${o.bar || 'brand'}, #9146ff);"></div>` +
+    `<div data-test-selector="user-notice-line" class="${L} guHIjk" style="overflow-wrap: break-word;"><div class="${L} iKXhug"><div class="${L} kBZhWz"><div class="${L} dODgsZ">${o.icon || '<div class="tw-svg"></div>'}</div>` +
+    `<div class="${L} gdJMkN"><p class="CoreText-sc-1txzju1-0 fJYwSz">${head}</p></div></div></div>${custom}</div></div>`;
+}
+const KINDS = {
+  viewer: (o) => line({ ...o, role: 'viewer' }),
+  subscriber: (o) => line({ ...o, role: 'subscriber' }),
+  vip: (o) => line({ ...o, role: 'vip' }),
+  moderator: (o) => line({ ...o, role: 'moderator' }),
+  modSub: (o) => line({ ...o, role: 'modSub' }),
+  broadcaster: (o) => line({ ...o, role: 'broadcaster' }),
+  verified: (o) => line({ ...o, role: 'verified' }),
+  emote: (o) => line({ ...o, role: 'viewer', emote: true }),
+  mention: (o) => line({ ...o, role: 'viewer', mention: true }),
+  link: (o) => line({ ...o, role: 'moderator', link: true }),
+  reply: (o) => line({ ...o, role: 'viewer', reply: true }),
+  action: (o) => line({ ...o, role: 'viewer', action: true, bodyClass: 'chat-line__message-body--italicized', message: o.message || 'waves' }),
+  intlName: (o) => line({ ...o, role: 'viewer', name: o.name || 'ドラム', intl: true }),
+  sub: (o) => notice(`${chatter(o.name || 'NewSub')} <span class="bNbVdL">Subscribed</span> at Tier 1.`),
+  resub: (o) => notice(`${chatter(o.name || 'LoyalSub')} <span class="bNbVdL">Subscribed</span> with <a class="chat-line__message--link tw-link">Prime</a>. They've subscribed for <span class="bNbVdL">18 months</span>, currently on a 18 month streak!`, { name: o.name || 'LoyalSub', message: o.message || 'love the stream' }),
+  // Not seen live while this tester was built; structure assumed from the other notices. Check on a real stream.
+  giftSub: (o) => notice(`${chatter(o.name || 'Gifter')} gifted a Tier 1 sub to ${chatter('Lucky')}!`),
+  reward: (o) => notice(`${chatter(o.name || 'Viewer')} redeemed Highlight My Message <div class="${L} eAggCE channel-points-reward-line__icon"><div class="tw-svg"></div></div>1,000`, { bar: 'quote', name: o.name || 'Viewer', message: o.message || 'look at me' }),
+  announcement: (o) => `<div class="${L} joLaVO announcement-line announcement-line--purple"><div class="${L} keTXKN"><div class="${L} gdJMkN"></div><div class="tw-svg"></div><div class="${L} fJIliO">Announcement</div></div><div class="${L}" style="margin-inline-start: -8px;">${line({ ...o, role: 'moderator', message: o.message || 'Stream starts in five minutes' })}</div></div>`,
+};
+
+const T = window.T = {
+  doc: document, kinds: Object.keys(KINDS),
+  send(kind, o = {}) {
+    if (!KINDS[kind]) throw new Error('Unknown kind: ' + kind + '. Known: ' + T.kinds.join(', '));
+    const el = document.createElement('div');
+    el.className = L;
+    el.innerHTML = `<div class="${L}">${KINDS[kind](o)}</div>`;
+    list.appendChild(el);
+    list.parentElement.scrollTop = list.parentElement.scrollHeight;
+    return el;
+  },
+  all() { T.kinds.forEach((k) => T.send(k)); },
+  clear() { list.innerHTML = ''; },
+  css(text) { $('theme').textContent = text; },
+};
+T.kinds.forEach((k) => { const b = document.createElement('button'); b.textContent = k; b.onclick = () => T.send(k); $('buttons').appendChild(b); });
+$('file').onchange = async (e) => T.css(await e.target.files[0].text());
+addEventListener('keydown', (e) => { if (e.key.toLowerCase() === 'h' && e.target.tagName !== 'INPUT') document.body.classList.toggle('obs'); });
+// A host page that embeds this tester drives it with window messages instead of the panel.
+addEventListener('message', (e) => {
+  const m = e.data;
+  if (e.source !== parent || !m || m.tester !== 'cmd') return;
+  if (m.cmd === 'send') T.send(m.kind, m.opts || {});
+  else if (m.cmd === 'clear') T.clear();
+  else if (m.cmd === 'css') T.css(m.css || '');
+});
+if (parent !== window) parent.postMessage({ tester: 'ready', kinds: T.kinds }, '*');
+const q = new URLSearchParams(location.search);
+if (q.has('obs')) document.body.classList.add('obs');
+if (q.get('css')) fetch(q.get('css')).then((r) => r.text()).then(T.css).then(() => q.has('all') && T.all());
+else if (q.has('all')) T.all();
+</script>
+</body>
+</html>

@@ -1,0 +1,90 @@
+/* Twitch chat theme starter. Paste the finished file into OBS Browser Source > Custom CSS.
+   The browser source points at https://www.twitch.tv/popout/<channel>/chat
+   Any @import (web fonts) must stay above everything else in the final file.
+
+   Twitch gives two kinds of class names. Named ones (chat-line__message, chat-badge, text-fragment) and the
+   data-a-target / data-test-selector attributes have been stable for years: use only those. The others
+   (Layout-sc-1xcs6mc-0, glFavL, bDKKrF) are generated at build time and change without notice: never select them. */
+
+/* ---------- 1. Transparent page: the stream shows through ---------- */
+html, body, #root, .stream-chat, .chat-room, .chat-room__content, .chat-list--default, .chat-list--other,
+.scrollable-area, .simplebar-scroll-content, .chat-scrollable-area__message-container {
+  background: transparent !important;
+}
+/* Twitch paints most surfaces from these variables, including wrappers that have no stable class name. */
+.tw-root--theme-dark, .tw-root--theme-light {
+  --color-background-base: transparent !important;
+  --color-background-body: transparent !important;
+  --color-background-alt: transparent !important;
+  --color-background-alt-2: transparent !important;
+}
+html, body {
+  overflow: hidden !important;
+}
+::-webkit-scrollbar {
+  display: none !important;
+}
+
+/* ---------- 2. Twitch chrome: header, input, pinned and highlighted cards, leaderboards ---------- */
+.stream-chat-header,
+.chat-input, .chat-input-tray__open, .chat-room__notifications, .chat-room__viewer-card,
+.community-highlight-stack__card, .community-highlight-stack__backlog-card, .community-highlight,
+[class*="community-highlight-stack"], [class*="pinned-chat"], [class*="bitsLeaderboard"],
+.channel-leaderboard, .community-points-summary, .chat-paused-footer,
+[data-a-target="chat-welcome-message"], .chat-line__status {
+  display: none !important;
+}
+/* Whatever else sits beside the message list: keep only the path down to the messages. */
+.stream-chat > :not(.chat-room),
+.chat-room > :not(.chat-room__content),
+.chat-room__content > :not(.chat-list--default):not(.chat-list--other),
+:is(.chat-list--default, .chat-list--other) > :not(:has(.chat-scrollable-area__message-container)) {
+  display: none !important;
+}
+
+/* ---------- 3. Per-message interface nobody needs on stream ---------- */
+.chat-line__icons, .chat-line__timestamp, .chat-line__message-highlight {
+  display: none !important;
+}
+.chat-line__message, .chat-line__message * {
+  cursor: default !important;
+}
+
+/* ---------- 4. Hooks ---------- */
+/* Twitch puts no role on the message. The only signal is the badge image's alt text, so a role is found with :has().
+   The order below is the order of precedence: a later rule wins, so the broadcaster comes last. */
+.chat-line__message {
+  --role: viewer;
+}
+.chat-line__message:has(.chat-badge[alt*="Subscriber"]),
+.chat-line__message:has(.chat-badge[alt^="Founder"]) {
+  --role: subscriber;
+}
+.chat-line__message:has(.chat-badge[alt^="VIP"]) {
+  --role: vip;
+}
+.chat-line__message:has(.chat-badge[alt^="Moderator"]),
+.chat-line__message:has(.chat-badge[alt^="Lead Moderator"]) {
+  --role: moderator;
+}
+.chat-line__message:has(.chat-badge[alt^="Broadcaster"]) {
+  --role: broadcaster;
+}
+
+/* The name's colour is the chatter's own, written inline. Uncomment to force the theme's colour instead. */
+/* .chat-author__display-name, .chat-author__intl-login { color: inherit !important; } */
+
+/* Name above the message instead of "name: message" on one line. */
+/*
+.chat-line__username-container { display: block !important; }
+.chat-line__username-container + span[aria-hidden="true"] { display: none !important; }
+[data-a-target="chat-line-message-body"] { display: block !important; }
+*/
+
+/* Sub, resub, gift and reward lines. The coloured bar at their left edge has no class, only an inline style. */
+/*
+[data-test-selector="user-notice-line"] { }
+:has(> [data-test-selector="user-notice-line"]) > div[style*="--color-border"] { display: none !important; }
+[data-a-target="chat-resubscription-message__custom-message"] { }
+.announcement-line { }
+*/

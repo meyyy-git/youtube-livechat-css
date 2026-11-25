@@ -1,0 +1,4 @@
+interface:
+  display_name: "Twitch Chat CSS"
+  short_description: "Build OBS-ready Twitch chat CSS"
+  default_prompt: "Use $twitch-livechat-css to create a readable Twitch chat theme for my OBS browser source."

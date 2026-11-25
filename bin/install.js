@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 
-import { cpSync, existsSync, mkdirSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { emitKeypressEvents } from "node:readline";
 import { fileURLToPath } from "node:url";
 
-const skillName = "youtube-livechat-css";
 const packageRoot = dirname(dirname(fileURLToPath(import.meta.url)));
-const source = join(packageRoot, "skill");
+const source = join(packageRoot, "skills");
+// The skills refer to each other by sibling path (../youtube-livechat-css/…), so they are always installed together.
+const skillNames = readdirSync(source, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
 const userHome = process.env.YOUTUBE_LIVECHAT_SKILL_HOME || homedir();
 const targets = [
   ["codex", "Codex", process.env.CODEX_HOME ? join(process.env.CODEX_HOME, "skills") : join(userHome, ".agents", "skills")],
@@ -81,7 +82,7 @@ const args = new Set(process.argv.slice(2));
 const validArgs = new Set(["--all", "--force", "--help", "-h", ...targets.map(({ key }) => `--${key}`)]);
 
 if (args.has("--help") || args.has("-h")) {
-  console.log(`Install ${skillName} for one or more coding agents.
+  console.log(`Install the live chat skills (${skillNames.join(", ")}) for one or more coding agents.
 
 Usage: npx youtube-livechat-css-skill [targets] [--force]
 
@@ -107,7 +108,7 @@ if (!selected.length) {
   selected = await chooseTargets();
 }
 
-const installs = selected.map((target) => ({ ...target, destination: join(target.skillsDir, skillName) }));
+const installs = selected.flatMap((target) => skillNames.map((name) => ({ ...target, name, destination: join(target.skillsDir, name) })));
 const conflicts = installs.filter(({ destination }) => existsSync(destination));
 
 if (conflicts.length && !args.has("--force")) {
@@ -116,8 +117,8 @@ if (conflicts.length && !args.has("--force")) {
   process.exit(1);
 }
 
-for (const { label, skillsDir, destination } of installs) {
+for (const { label, skillsDir, name, destination } of installs) {
   mkdirSync(skillsDir, { recursive: true });
-  cpSync(source, destination, { recursive: true, force: true });
+  cpSync(join(source, name), destination, { recursive: true, force: true });
   console.log(`Installed for ${label}: ${destination}`);
 }

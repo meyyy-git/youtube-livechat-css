@@ -1,0 +1,4 @@
+interface:
+  display_name: "Multi-platform Live Chat Overlay"
+  short_description: "One OBS chat overlay for YouTube, Twitch and TikTok"
+  default_prompt: "Use $multi-livechat-overlay to build one chat overlay for all my streaming platforms."
