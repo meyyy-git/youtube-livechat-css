@@ -47,6 +47,8 @@ Each child of the message container is two generated wrappers around:
 
 Twitch's own sizes: line `padding: 4px 16px`, text 14px/22px Inter, name weight 700, badge 14 × 14 with `margin: 0 3px 1.5px 0`, emote 28 × 28.
 
+**Placing an icon beside the message.** Anchor it to the message run, not to a fixed offset from the top of the line. The first `<div>` in `.chat-line__message-container` holds the "Replying to @name: …" line on replies, so on those lines the message starts one line lower and an icon placed with a fixed `top` on `.chat-line__message` sits beside the reply text instead. Put the icon on `.chat-line__no-background` (give it `position: relative`) or on `[data-a-target="chat-line-message-body"]`. The same mistake bit a YouTube theme: there, invisible text between the name and the message took a line of its own after a YouTube update, and only OBS showed it.
+
 ### Inside the message body
 
 | Part | Selector |
