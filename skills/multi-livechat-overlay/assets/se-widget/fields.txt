@@ -1,0 +1,5 @@
+{
+  "maxMessages": { "type": "number", "label": "Max messages on screen", "value": 30, "min": 1, "max": 100 },
+  "lifetime": { "type": "number", "label": "Hide a message after (seconds, 0 = never)", "value": 0, "min": 0 },
+  "showEvents": { "type": "checkbox", "label": "Show follows / shares / other events", "value": true }
+}

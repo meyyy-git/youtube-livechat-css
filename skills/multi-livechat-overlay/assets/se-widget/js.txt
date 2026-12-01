@@ -1,0 +1,121 @@
+// Chat widget in StreamElements custom-widget format. It draws the same elements as overlay.html
+// (.msg, .msg-head, .msg-name, .msg-body, ...), so the overlay's theme CSS styles it unchanged.
+// Runs in StreamElements itself, and in Social Stream Ninja after its chat-skin import step.
+// ES5 on purpose: the browser inside OBS can be several years old.
+var chat = null, maxMessages = 30, lifetime = 0, showEvents = true;
+
+function el(tag, cls, text) {
+  var e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+
+// Chat text is written by strangers: keep its text and http(s)/raster images (emotes), drop every other tag and attribute.
+function safeSrc(u) {
+  return typeof u === 'string' && /^(https?:\/\/|data:image\/(png|jpe?g|gif|webp);base64,)/i.test(u) ? u : '';
+}
+function safeHtml(html) {
+  var out = document.createDocumentFragment();
+  (function walk(node) {
+    for (var i = 0; i < node.childNodes.length; i++) {
+      var n = node.childNodes[i];
+      if (n.nodeType === 3) out.appendChild(document.createTextNode(n.textContent));
+      else if (n.nodeType === 1 && n.tagName === 'IMG') {
+        var src = safeSrc(n.getAttribute('src'));
+        if (src) { var im = el('img'); im.src = src; im.alt = n.getAttribute('alt') || ''; out.appendChild(im); }
+      } else if (n.nodeType === 1 && !/^(SCRIPT|STYLE|IFRAME|OBJECT|EMBED|TEMPLATE)$/.test(n.tagName)) walk(n);
+    }
+  })(new DOMParser().parseFromString(String(html), 'text/html').body);
+  return out;
+}
+
+// Same role words as overlay.html's data-role. The role can arrive three ways: the importer's data.role,
+// Twitch-style tags, or badge types. A message can carry several.
+function rolesOf(d) {
+  var tags = d.tags || {}, badges = d.badges || [], types = [], out = [], i;
+  for (i = 0; i < badges.length; i++) if (badges[i] && badges[i].type) types.push(String(badges[i].type).toLowerCase());
+  function has(re) { for (var j = 0; j < types.length; j++) if (re.test(types[j])) return true; return false; }
+  if (d.role === 'broadcaster' || tags['user-type'] === 'broadcaster' || has(/^(broadcaster|owner)$/)) out.push('host');
+  if (d.role === 'moderator' || String(tags.mod) === '1' || has(/^mod(erator)?$/)) out.push('mod');
+  if (d.role === 'vip' || has(/^vip$/)) out.push('vip');
+  if (d.role === 'subscriber' || String(tags.subscriber) === '1' || has(/^(subscriber|member|founder)$/)) out.push('member');
+  return out.join(' ') || 'viewer';
+}
+
+function addMessage(ev) {
+  chat = chat || document.getElementById('chat');
+  var d = ev && ev.data;
+  if (!chat || !d || !d.displayName) return;
+  var html = ev.renderedText ? String(ev.renderedText) : '';
+  var text = String(d.text || '');
+  var raw = d.rawSSN || {};  // the importer passes SSN's original payload along; StreamElements itself does not
+  var media = d.attachment && d.attachment.media && d.attachment.media.image;
+  var image = safeSrc(media && media.src);
+  if (!html.trim() && !text.trim() && !image) return;
+  if (d.isAction && !showEvents) return;
+
+  var m = el('div', 'msg');
+  m.setAttribute('data-platform', String(ev.service || 'unknown').toLowerCase());
+  m.setAttribute('data-kind', d.amount ? 'donation' : d.isAction ? 'event' : 'chat');
+  m.setAttribute('data-role', rolesOf(d));
+  if (d.msgId != null) m.setAttribute('data-id', d.msgId);
+  if (d.userId != null) m.setAttribute('data-user', d.userId);
+
+  var avatar = safeSrc(raw.chatimg);
+  if (avatar) {
+    var a = el('img', 'msg-avatar'); a.src = avatar; a.alt = '';
+    a.onerror = function () { if (a.parentNode) a.parentNode.removeChild(a); m.className += ' no-avatar'; };
+    m.appendChild(a);
+  } else m.className += ' no-avatar';
+
+  var head = el('div', 'msg-head');
+  head.appendChild(el('span', 'msg-platform'));
+  head.appendChild(el('span', 'msg-name', d.displayName));
+  var badgeBox = el('span', 'msg-badges'), badges = d.badges || [];
+  for (var i = 0; i < badges.length; i++) {
+    // http(s) only: the importer fills a missing badge image with a transparent data: pixel.
+    var src = badges[i] && /^https?:\/\//i.test(badges[i].url || '') ? badges[i].url : '';
+    if (src) { var bi = el('img'); bi.src = src; bi.alt = ''; badgeBox.appendChild(bi); }
+  }
+  if (badgeBox.children.length) head.appendChild(badgeBox);
+  m.appendChild(head);
+
+  // A gift with no words arrives with the amount as its text: show it once, in the bubble.
+  if (d.amount && String(d.amount) !== text) m.appendChild(el('div', 'msg-amount', d.amount));
+  if (html.trim() || text.trim()) {
+    var body = el('div', 'msg-body');
+    if (html.trim()) body.appendChild(safeHtml(html)); else body.textContent = text;
+    m.appendChild(body);
+  }
+  if (image) { var im = el('img', 'msg-image'); im.src = image; im.alt = ''; im.onerror = function () { if (im.parentNode) im.parentNode.removeChild(im); }; m.appendChild(im); }
+
+  chat.appendChild(m);
+  while (chat.children.length > maxMessages) chat.removeChild(chat.firstElementChild);
+  if (lifetime > 0) setTimeout(function () {
+    m.className += ' leaving';
+    setTimeout(function () { if (m.parentNode) m.parentNode.removeChild(m); }, 600);
+  }, lifetime * 1000);
+}
+
+function removeWhere(attr, value) {
+  if (!chat) return;
+  var list = chat.querySelectorAll('.msg');
+  for (var i = list.length - 1; i >= 0; i--) if (list[i].getAttribute(attr) === String(value)) chat.removeChild(list[i]);
+}
+
+window.addEventListener('onWidgetLoad', function (obj) {
+  var f = (obj.detail && obj.detail.fieldData) || {};
+  maxMessages = +f.maxMessages || 30;
+  lifetime = +f.lifetime || 0;
+  showEvents = !(f.showEvents === false || f.showEvents === 'false');
+  chat = document.getElementById('chat');
+});
+
+window.addEventListener('onEventReceived', function (obj) {
+  var listener = obj.detail && obj.detail.listener, e = obj.detail && obj.detail.event;
+  if (!e) return;
+  if (listener === 'message') addMessage(e);
+  else if (listener === 'delete-message') removeWhere('data-id', e.msgId);
+  else if (listener === 'delete-messages') removeWhere('data-user', e.userId);
+});
